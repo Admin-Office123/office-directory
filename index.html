@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Office Directory</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="screen">
+    <header class="topbar">
+      <div>
+        <div class="building-address" id="buildingAddress"></div>
+        <div class="subtitle" id="buildingSubtitle"></div>
+      </div>
+
+      <section class="weather-card" aria-label="Weather">
+        <div class="weather-title">Weather</div>
+        <div id="weatherContent" class="weather-content">
+          <div class="weather-main">Loading...</div>
+          <div class="weather-sub">Checking connection</div>
+        </div>
+      </section>
+    </header>
+
+    <main id="directory" class="directory"></main>
+
+    <footer class="footer">
+      <span id="updatedTime">Updated just now</span>
+      <span id="rotationHint"></span>
+    </footer>
+  </div>
+
+  <script src="data.js"></script>
+  <script>
+    // ---------- HELPER FUNCTIONS ----------
+    function weatherCodeToText(code) {
+      const map = {
+        0: "Clear",
+        1: "Mostly clear",
+        2: "Partly cloudy",
+        3: "Cloudy",
+        45: "Fog",
+        48: "Fog",
+        51: "Light drizzle",
+        53: "Drizzle",
+        55: "Heavy drizzle",
+        56: "Freezing drizzle",
+        57: "Freezing drizzle",
+        61: "Light rain",
+        63: "Rain",
+        65: "Heavy rain",
+        66: "Freezing rain",
+        67: "Freezing rain",
+        71: "Light snow",
+        73: "Snow",
+        75: "Heavy snow",
+        77: "Snow grains",
+        80: "Rain showers",
+        81: "Rain showers",
+        82: "Heavy showers",
+        85: "Snow showers",
+        86: "Snow showers",
+        95: "Thunderstorm",
+        96: "Thunderstorm",
+        99: "Thunderstorm"
+      };
+      return map[code] || "Weather unavailable";
+    }
+
+    function formatUpdatedTime() {
+      const now = new Date();
+      return "Updated " + now.toLocaleString([], {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit"
+      });
+    }
+
+    // ---------- RENDER DIRECTORY ----------
+    function renderDirectory() {
+      document.getElementById("buildingAddress").textContent = DIRECTORY_DATA.building.address;
+      document.getElementById("buildingSubtitle").textContent = DIRECTORY_DATA.building.subtitle || "";
+      document.getElementById("rotationHint").textContent = DIRECTORY_DATA.settings.rotateEverySeconds > 0
+        ? "Auto-rotating every " + DIRECTORY_DATA.settings.rotateEverySeconds + "s"
+        : "Static view";
+
+      const container = document.getElementById("directory");
+      container.innerHTML = "";
+
+      DIRECTORY_DATA.suites.forEach((suite) => {
+        const card = document.createElement("section");
+        card.className = "suite-card";
+
+        const suiteTitle = document.createElement("h2");
+        suiteTitle.className = "suite-title";
+        suiteTitle.textContent = suite.suiteName;
+        card.appendChild(suiteTitle);
+
+        const list = document.createElement("div");
+        list.className = "suite-list";
+
+        suite.entries.forEach((entry) => {
+          const row = document.createElement("div");
+          row.className = "entry-row";
+
+          const name = document.createElement("div");
+          name.className = "entry-name";
+          name.textContent = entry.name;
+
+          const extra = document.createElement("div");
+          extra.className = "entry-extra";
+          extra.textContent = entry.description || "";
+
+          row.appendChild(name);
+          row.appendChild(extra);
+          list.appendChild(row);
+        });
+
+        card.appendChild(list);
+        container.appendChild(card);
+      });
+
+      document.getElementById("updatedTime").textContent = formatUpdatedTime();
+    }
+
+    // ---------- WEATHER ----------
+    async function loadWeather() {
+      const weatherBox = document.getElementById("weatherContent");
+
+      if (!DIRECTORY_DATA.weather.enabled) {
+        weatherBox.innerHTML = `
+          <div class="weather-main">Off</div>
+          <div class="weather-sub">Weather disabled</div>
+        `;
+        return;
+      }
+
+      const { latitude, longitude, cityLabel } = DIRECTORY_DATA.weather;
+
+      try {
+        const url = `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,weather_code&temperature_unit=celsius`;
+        const response = await fetch(url, { cache: "no-store" });
+        if (!response.ok) throw new Error("Weather request failed");
+
+        const data = await response.json();
+        const temp = data.current.temperature_2m;
+        const code = data.current.weather_code;
+        const text = weatherCodeToText(code);
+
+        weatherBox.innerHTML = `
+          <div class="weather-main">${temp}&deg;C</div>
+          <div class="weather-sub">${text}<br>${cityLabel}</div>
+        `;
+      } catch (error) {
+        weatherBox.innerHTML = `
+          <div class="weather-main">--</div>
+          <div class="weather-sub">No internet for weather</div>
+        `;
+      }
+    }
+
+    // ---------- OPTIONAL SUITE ROTATION ----------
+    let currentPage = 0;
+    let rotationTimer = null;
+
+    function renderPagedDirectory() {
+      const rotateEverySeconds = DIRECTORY_DATA.settings.rotateEverySeconds || 0;
+      const cardsPerPage = DIRECTORY_DATA.settings.cardsPerPage || DIRECTORY_DATA.suites.length;
+
+      if (rotateEverySeconds <= 0 || DIRECTORY_DATA.suites.length <= cardsPerPage) {
+        renderDirectory();
+        return;
+      }
+
+      const pages = [];
+      for (let i = 0; i < DIRECTORY_DATA.suites.length; i += cardsPerPage) {
+        pages.push(DIRECTORY_DATA.suites.slice(i, i + cardsPerPage));
+      }
+
+      function renderPage(pageIndex) {
+        document.getElementById("buildingAddress").textContent = DIRECTORY_DATA.building.address;
+        document.getElementById("buildingSubtitle").textContent = DIRECTORY_DATA.building.subtitle || "";
+        document.getElementById("rotationHint").textContent = `Page ${pageIndex + 1} of ${pages.length} • Auto-rotating every ${rotateEverySeconds}s`;
+
+        const container = document.getElementById("directory");
+        container.innerHTML = "";
+
+        pages[pageIndex].forEach((suite) => {
+          const card = document.createElement("section");
+          card.className = "suite-card";
+
+          const suiteTitle = document.createElement("h2");
+          suiteTitle.className = "suite-title";
+          suiteTitle.textContent = suite.suiteName;
+          card.appendChild(suiteTitle);
+
+          const list = document.createElement("div");
+          list.className = "suite-list";
+
+          suite.entries.forEach((entry) => {
+            const row = document.createElement("div");
+            row.className = "entry-row";
+
+            const name = document.createElement("div");
+            name.className = "entry-name";
+            name.textContent = entry.name;
+
+            const extra = document.createElement("div");
+            extra.className = "entry-extra";
+            extra.textContent = entry.description || "";
+
+            row.appendChild(name);
+            row.appendChild(extra);
+            list.appendChild(row);
+          });
+
+          card.appendChild(list);
+          container.appendChild(card);
+        });
+
+        document.getElementById("updatedTime").textContent = formatUpdatedTime();
+      }
+
+      renderPage(currentPage);
+
+      if (rotationTimer) clearInterval(rotationTimer);
+      rotationTimer = setInterval(() => {
+        currentPage = (currentPage + 1) % pages.length;
+        renderPage(currentPage);
+      }, rotateEverySeconds * 1000);
+    }
+
+    // ---------- START ----------
+    renderPagedDirectory();
+    loadWeather();
+
+    if (DIRECTORY_DATA.weather.refreshMinutes > 0) {
+      setInterval(loadWeather, DIRECTORY_DATA.weather.refreshMinutes * 60 * 1000);
+    }
+  </script>
+</body>
+</html>
